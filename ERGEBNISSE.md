@@ -109,11 +109,273 @@ Columns: largest share-price discount to NAV during the pressure window; NAV per
 | crash | contrast: cash redemption (vault sells), v = 2.0 % | 1,000,000 | 0.5 | 0.5 % | 0.2164 | 16.6 % | 35,128 | 83,619 | 0 |
 | crash | contrast: cash redemption (vault sells), v = 2.0 % | 10,000,000 | 0.5 | 0.5 % | 0.2912 | 16.6 % | 47,257 | 83,619 | 0 |
 
-## What the numbers mean
+## What the numbers mean (A, D)
 
 - A: whether a liquidation turns into a same-day spiral depends on pool depth relative to the position (here 2,000,000 USD of collateral) and on the oracle. With an oracle that sees the pool, a thin pool turns the first liquidation into a default on the same day.
 - A: results are not monotone in p. Real path, L = 10,000,000: p = 0 liquidates again on 2021-05-19 (close -25 %) at a price without carried-over own impact and survives; p = 0.5 meets the same day at a lower price and loses all collateral (default); p = 1 has its second liquidation one day earlier and survives. The two surviving runs are then liquidated down to dust over the following months. Timing relative to single large down days matters as much as the parameters.
 - A: in both scenarios the leveraged vault ends below plain holding (control table above); the difference is the cost of leverage plus liquidation penalty plus own price impact.
 - D: with redemption the discount is bounded by the fee; without it, it stays at the exogenous value. The vault itself never sells ICP. The price of that bound is a smaller vault: the share count shrinks by the pressure volume every pressure day.
 - D: NAV per remaining share is not reduced by redemption (the fee stays in). It falls only through the ICP price, including the persistent impact of redeemers who sell into the pool.
-- Not covered yet: designs B and C, bootstrapped bear paths, measured pool depths.
+## Design B: senior tranche with reserve, no collateral loan
+
+Assumptions next to the numbers:
+
+- Junior capital 1,000,000 USD, one share per USD. Senior notes, face value N = 500,000 USD (range 250,000, 500,000, 1,000,000), fixed payout y = 10 % a year (range 8 %, 10 %, 12 %), accrued daily (137 USD/day at the default). The notes are perpetual; N is never repaid.
+- Reserve from the senior proceeds: 730 days of payout (24 months). The rest of the senior proceeds and all junior capital buy ICP on day 0 through the pool (unless stated otherwise).
+- Payouts come from the reserve. Empty reserve, two modes: (a) suspend, the missing payout is counted as missed and not owed later; (b) sell ICP through the pool to pay (forced sale).
+- New junior shares only while the share trades above NAV. mNAV = price / NAV is an exogenous path: none (always 1.0), 1.5 in the first year then 1.0, 2.0 falling linearly to 1.0 over two years. Issuance per premium day = 0.1 % of outstanding junior shares (range 0.05 %, 0.10 %, 0.20 %), at mNAV x NAV. 50 % of the proceeds refill the reserve, the rest buys ICP through the pool. No issuance while junior NAV <= 0.
+- NAV per junior share = (ICP x market price + reserve - N) / junior shares. Coverage = (ICP x market price + reserve) / N. Market price includes the persistent part of the vault's own price impact, as in A and D, so own purchases mark the vault up.
+- Pool depth L and persistence p as in A and D. Default here L = 1,000,000, p = 0.5.
+
+Columns: days the reserve paid in full; payouts not paid (mode a, or mode b after ICP ran out); ICP sold to pay the senior; coverage after the day-0 purchase; first day coverage < 1; coverage at the end; NAV per junior share at the end (in brackets the same run without issuance); growth of the junior share count; own impact left in the market price at the end.
+
+| Scenario | mNAV path | Empty reserve | Reserve runway (days) | Payout missed (USD, days) | Forced ICP sold | Coverage day 0 | Coverage < 1 from | Coverage at end | NAV/share at end (no issuance) | New shares | Own impact on price |
+|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| real | none | a: suspend | 730 | 179,589 (1311 d) | 0 | 2.99 | 2021-06-05 | 0.012 | -0.4942 (-0.4942) | 0.0 % | 139.8 % |
+| real | none | b: sell ICP | 730 | 163,827 (1304 d) | 1,601 | 2.99 | 2021-06-05 | 0.000 | -0.5000 (-0.5000) | 0.0 % | 136.0 % |
+| real | 1.5 first year | a: suspend | 776 | 173,271 (1265 d) | 0 | 3.00 | 2021-06-07 | 0.012 | -0.4810 (-0.4942) | 2.7 % | 141.0 % |
+| real | 1.5 first year | b: sell ICP | 776 | 159,392 (1251 d) | 1,610 | 3.00 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 137.7 % |
+| real | 2.0 fading over 2y | a: suspend | 791 | 171,105 (1250 d) | 0 | 3.01 | 2021-06-07 | 0.012 | -0.4809 (-0.4942) | 2.7 % | 141.4 % |
+| real | 2.0 fading over 2y | b: sell ICP | 791 | 157,760 (1237 d) | 1,614 | 3.01 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 138.2 % |
+| crash | none | a: suspend | > 366 (not empty) | 0 (0 d) | 0 | 2.99 | day 139 | 0.938 | -0.0310 (-0.0310) | 0.0 % | 139.8 % |
+| crash | none | b: sell ICP | > 366 (not empty) | 0 (0 d) | 0 | 2.99 | day 139 | 0.938 | -0.0310 (-0.0310) | 0.0 % | 139.8 % |
+| crash | 1.5 first year | a: suspend | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | never | 1.003 | 0.0010 (-0.0310) | 44.0 % | 143.5 % |
+| crash | 1.5 first year | b: sell ICP | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | never | 1.003 | 0.0010 (-0.0310) | 44.0 % | 143.5 % |
+| crash | 2.0 fading over 2y | a: suspend | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.039 | 0.0137 (-0.0310) | 44.2 % | 145.4 % |
+| crash | 2.0 fading over 2y | b: sell ICP | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.039 | 0.0137 (-0.0310) | 44.2 % | 145.4 % |
+
+Entry and market sensitivity: mNAV 2.0 fading, mode (b). Row 'day-0 price' builds the position at the day-0 market price without pool cost, as A and D do.
+
+| Scenario | Entry | L (USD) | p | Reserve runway (days) | Payout missed (USD, days) | Forced ICP sold | Coverage day 0 | Coverage < 1 from | Coverage at end | NAV/share at end (no issuance) | New shares | Own impact on price |
+|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| real | via pool | 100,000 | 0.0 | 879 | 158,291 (1156 d) | 257 | 0.43 | 2021-05-11 | 0.000 | -0.4995 (-0.5000) | 0.1 % | 0.0 % |
+| real | via pool | 100,000 | 0.5 | 929 | 116,411 (867 d) | 259 | 3.08 | 2021-06-08 | 0.000 | -0.4862 (-0.5000) | 2.8 % | 1034.9 % |
+| real | via pool | 100,000 | 1.0 | runaway: own purchases lifted the marked price > 10^6 x by 2021-05-18 | - | - | - | - | - | - | - | - |
+| real | via pool | 1,000,000 | 0.0 | 752 | 169,839 (1287 d) | 1,603 | 1.37 | 2021-05-15 | 0.000 | -0.4980 (-0.5000) | 0.4 % | 0.0 % |
+| real | via pool | 1,000,000 | 0.5 | 791 | 157,760 (1237 d) | 1,614 | 3.01 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 138.2 % |
+| real | via pool | 1,000,000 | 1.0 | 1147 | 57,530 (820 d) | 1,704 | 6.93 | 2021-06-21 | 0.000 | -0.4110 (-0.5000) | 21.6 % | 464.0 % |
+| real | via pool | 10,000,000 | 0.0 | 765 | 161,865 (1183 d) | 3,384 | 2.65 | 2021-05-28 | 0.000 | -0.4911 (-0.5000) | 1.8 % | 0.0 % |
+| real | via pool | 10,000,000 | 0.5 | 778 | 159,150 (1167 d) | 3,391 | 3.00 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 13.9 % |
+| real | via pool | 10,000,000 | 1.0 | 794 | 155,541 (1138 d) | 3,399 | 3.39 | 2021-06-08 | 0.000 | -0.4862 (-0.5000) | 2.8 % | 29.7 % |
+| real | day-0 price | 1,000,000 | 0.5 | 777 | 159,190 (1251 d) | 3,876 | 3.01 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | -0.7 % |
+| crash | via pool | 100,000 | 0.0 | > 366 (not empty) | 0 (0 d) | 0 | 0.43 | day 0 | 0.197 | -0.4012 (-0.4221) | 0.1 % | 0.0 % |
+| crash | via pool | 100,000 | 0.5 | > 366 (not empty) | 0 (0 d) | 0 | 3.08 | never | 8.708 | 2.6732 (-0.0308) | 44.2 % | 12129.6 % |
+| crash | via pool | 100,000 | 1.0 | runaway: own purchases lifted the marked price > 10^6 x by day 6 | - | - | - | - | - | - | - | - |
+| crash | via pool | 1,000,000 | 0.0 | > 366 (not empty) | 0 (0 d) | 0 | 1.37 | day 10 | 0.457 | -0.2686 (-0.2754) | 1.0 % | 0.0 % |
+| crash | via pool | 1,000,000 | 0.5 | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.039 | 0.0137 (-0.0310) | 44.2 % | 145.4 % |
+| crash | via pool | 1,000,000 | 1.0 | > 366 (not empty) | 0 (0 d) | 0 | 6.93 | never | 9.674 | 3.0083 (0.5548) | 44.2 % | 1726.3 % |
+| crash | via pool | 10,000,000 | 0.0 | > 366 (not empty) | 0 (0 d) | 0 | 2.65 | day 29 | 0.864 | -0.0660 (-0.0827) | 2.9 % | 0.0 % |
+| crash | via pool | 10,000,000 | 0.5 | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | never | 1.001 | 0.0003 (-0.0313) | 44.2 % | 14.2 % |
+| crash | via pool | 10,000,000 | 1.0 | > 366 (not empty) | 0 (0 d) | 0 | 3.39 | never | 1.240 | 0.0832 (0.0272) | 44.2 % | 31.2 % |
+| crash | day-0 price | 1,000,000 | 0.5 | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.034 | 0.0119 (-0.0301) | 44.2 % | 2.3 % |
+
+Senior size and payout rate: real path, mNAV 2.0 fading, mode (b), L = 1,000,000, p = 0.5.
+
+| N (USD) | y | Reserve runway (days) | Payout missed (USD, days) | Forced ICP sold | Coverage day 0 | Coverage < 1 from | Coverage at end | NAV/share at end (no issuance) | New shares | Own impact on price |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| 250,000 | 8 % | 944 | 31,019 (636 d) | 1,531 | 5.01 | 2021-06-11 | 0.000 | -0.2343 (-0.2500) | 6.7 % | 116.7 % |
+| 250,000 | 10 % | 907 | 46,817 (729 d) | 1,528 | 5.01 | 2021-06-16 | 0.000 | -0.2326 (-0.2500) | 7.5 % | 115.5 % |
+| 250,000 | 12 % | 883 | 67,958 (1118 d) | 1,526 | 5.01 | 2021-06-18 | 0.000 | -0.2308 (-0.2500) | 8.3 % | 115.4 % |
+| 500,000 | 8 % | 805 | 121,487 (1125 d) | 1,622 | 3.01 | 2021-06-05 | 0.000 | -0.4877 (-0.5000) | 2.5 % | 140.0 % |
+| 500,000 | 10 % | 791 | 157,760 (1237 d) | 1,614 | 3.01 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 138.2 % |
+| 500,000 | 12 % | 783 | 192,920 (1182 d) | 1,605 | 3.01 | 2021-06-07 | 0.000 | -0.4867 (-0.5000) | 2.7 % | 136.2 % |
+| 1,000,000 | 8 % | 762 | 260,671 (1269 d) | 1,783 | 2.00 | 2021-05-18 | 0.000 | -0.9930 (-1.0000) | 0.7 % | 179.4 % |
+| 1,000,000 | 10 % | 755 | 332,048 (1278 d) | 1,769 | 2.00 | 2021-05-19 | 0.000 | -0.9910 (-1.0000) | 0.9 % | 175.4 % |
+| 1,000,000 | 12 % | 751 | 404,030 (1283 d) | 1,755 | 2.00 | 2021-05-19 | 0.000 | -0.9910 (-1.0000) | 0.9 % | 171.5 % |
+
+Issuance rate: crash path, mode (b), L = 1,000,000, p = 0.5.
+
+| mNAV path | Issue rate/day | Reserve runway (days) | Payout missed (USD, days) | Forced ICP sold | Coverage day 0 | Coverage < 1 from | Coverage at end | NAV/share at end (no issuance) | New shares | Own impact on price |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| 1.5 first year | 0.05 % | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | day 228 | 0.962 | -0.0168 (-0.0310) | 12.1 % | 141.2 % |
+| 1.5 first year | 0.10 % | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | never | 1.003 | 0.0010 (-0.0310) | 44.0 % | 143.5 % |
+| 1.5 first year | 0.20 % | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.212 | 0.0510 (-0.0310) | 107.4 % | 154.5 % |
+| 2.0 fading over 2y | 0.05 % | > 366 (not empty) | 0 (0 d) | 0 | 3.00 | day 264 | 0.972 | -0.0122 (-0.0310) | 14.1 % | 141.8 % |
+| 2.0 fading over 2y | 0.10 % | > 366 (not empty) | 0 (0 d) | 0 | 3.01 | never | 1.039 | 0.0137 (-0.0310) | 44.2 % | 145.4 % |
+| 2.0 fading over 2y | 0.20 % | > 366 (not empty) | 0 (0 d) | 0 | 3.02 | never | 1.413 | 0.0993 (-0.0310) | 107.8 % | 165.2 % |
+
+## Design C: buyback triggered by an oracle NAV, two attacks
+
+Assumptions next to the numbers:
+
+- Vault on the attack day: 900,000 USD of ICP, 100,000 USD buyback budget, 1,000,000 shares, true NAV 1.00 USD. Daily buyback budget b = 10,000 USD (range 1,000, 10,000, 50,000).
+- The share trades in a share/USD constant-product pool of depth Lt = 1,000,000 USD per side (range 50,000, 250,000, 1,000,000, 5,000,000); fee 0.3 % on every pool.
+- Rule: once a day at a public time, if the share pool price < NAV_oracle x (1 - 2 %), the vault buys shares up to b, never above that limit price, and burns them. NAV_oracle = (ICP x oracle price + budget) / shares.
+- Oracles: (1) spot of a thin ICP/USD DEX pool, depth Lo; (2) TWAP of the same pool over k hourly readings, the attacker has to hold the price in each of the k hours; (3) median of deep exchanges via HTTPS outcalls, modelled as a spot reading of a 50,000,000 USD pool.
+- Reversion r: share of the attacker's push (log price) that arbitrage removes between two hourly steps and before he can sell his ICP back. r = 0: nobody arbitrages, his round trip costs only fees (flash-like); r = 1: the pool is back at the true price before his next step. Unmeasured: range.
+- Attack 1: push the oracle up by factor m, then sandwich the vault's buy (buy shares before it, sell them right after), then sell the ICP. Attack 2: no oracle push; the share already trades 10 % below NAV, so the buyback triggers; same sandwich.
+- The attacker's m and front-run size are optimised on a fixed grid with local refinement: the profits below are lower bounds of what an optimal attacker gets. Profit is after all pool fees and slippage. Negative numbers are the best the attacker can do when the attack does not pay.
+- One attack day. With the default budget the vault can be hit on 10 consecutive days before the budget is gone.
+
+Control (no attacker, honest oracle, share 10 % below NAV): NAV per remaining share after one day of buyback.
+
+| Lt (USD) | b (USD) | Spent (USD) | Shares burned | NAV/share before | NAV/share after |
+|---:|---:|---:|---:|---:|---:|
+| 50,000 | 1,000 | 1,000 | 1,086 | 1.0000 | 1.000086 |
+| 50,000 | 10,000 | 2,178 | 2,313 | 1.0000 | 1.000135 |
+| 50,000 | 50,000 | 2,178 | 2,313 | 1.0000 | 1.000135 |
+| 250,000 | 1,000 | 1,000 | 1,103 | 1.0000 | 1.000103 |
+| 250,000 | 10,000 | 10,000 | 10,653 | 1.0000 | 1.000660 |
+| 250,000 | 50,000 | 10,891 | 11,563 | 1.0000 | 1.000679 |
+| 1,000,000 | 1,000 | 1,000 | 1,107 | 1.0000 | 1.000107 |
+| 1,000,000 | 10,000 | 10,000 | 10,968 | 1.0000 | 1.000979 |
+| 1,000,000 | 50,000 | 43,564 | 46,250 | 1.0000 | 1.002817 |
+| 5,000,000 | 1,000 | 1,000 | 1,108 | 1.0000 | 1.000108 |
+| 5,000,000 | 10,000 | 10,000 | 11,056 | 1.0000 | 1.001068 |
+| 5,000,000 | 50,000 | 50,000 | 54,842 | 1.0000 | 1.005123 |
+
+Attack 1, attacker's best net profit in USD per attack day, r = 0.0, Lt = 1,000,000, b = 10,000. k = 1 is the spot oracle; the last row (50,000,000) stands for the median-of-exchanges oracle.
+
+| Lo (USD) | k = 1 h | k = 2 h | k = 4 h | k = 8 h | k = 24 h |
+|---:|---:|---:|---:|---:|---:|
+| 50,000 | 4,663 | 4,663 | 4,663 | 4,663 | 4,663 |
+| 100,000 | 4,453 | 4,453 | 4,453 | 4,453 | 4,453 |
+| 250,000 | 3,849 | 3,849 | 3,849 | 3,849 | 3,849 |
+| 500,000 | 2,925 | 2,925 | 2,925 | 2,925 | 2,925 |
+| 1,000,000 | 1,400 | 1,400 | 1,400 | 1,400 | 1,400 |
+| 2,500,000 | -141 | -141 | -141 | -141 | -141 |
+| 5,000,000 | -281 | -281 | -281 | -281 | -281 |
+| 10,000,000 | -563 | -563 | -563 | -563 | -563 |
+| 50,000,000 | -2,813 | -2,813 | -2,813 | -2,813 | -2,813 |
+
+Attack 1, attacker's best net profit in USD per attack day, r = 0.5, Lt = 1,000,000, b = 10,000. k = 1 is the spot oracle; the last row (50,000,000) stands for the median-of-exchanges oracle.
+
+| Lo (USD) | k = 1 h | k = 2 h | k = 4 h | k = 8 h | k = 24 h |
+|---:|---:|---:|---:|---:|---:|
+| 50,000 | 418 | 25 | -37 | -106 | -676 |
+| 100,000 | 80 | -30 | -75 | -212 | -1,353 |
+| 250,000 | -36 | -76 | -187 | -530 | -3,382 |
+| 500,000 | -72 | -152 | -373 | -1,061 | -6,764 |
+| 1,000,000 | -144 | -303 | -747 | -2,122 | -13,529 |
+| 2,500,000 | -361 | -758 | -1,867 | -5,305 | -33,822 |
+| 5,000,000 | -721 | -1,515 | -3,733 | -10,609 | -67,645 |
+| 10,000,000 | -1,442 | -3,030 | -7,467 | -21,218 | -135,290 |
+| 50,000,000 | -7,210 | -15,152 | -37,333 | -106,091 | -676,448 |
+
+Attack 1, attacker's best net profit in USD per attack day, r = 1.0, Lt = 1,000,000, b = 10,000. k = 1 is the spot oracle; the last row (50,000,000) stands for the median-of-exchanges oracle.
+
+| Lo (USD) | k = 1 h | k = 2 h | k = 4 h | k = 8 h | k = 24 h |
+|---:|---:|---:|---:|---:|---:|
+| 50,000 | 107 | -32 | -96 | -317 | -2,224 |
+| 100,000 | -23 | -63 | -192 | -635 | -4,448 |
+| 250,000 | -58 | -158 | -481 | -1,587 | -11,121 |
+| 500,000 | -116 | -316 | -962 | -3,174 | -22,241 |
+| 1,000,000 | -231 | -632 | -1,924 | -6,349 | -44,482 |
+| 2,500,000 | -578 | -1,580 | -4,810 | -15,872 | -111,206 |
+| 5,000,000 | -1,157 | -3,161 | -9,620 | -31,744 | -222,412 |
+| 10,000,000 | -2,313 | -6,321 | -19,239 | -63,488 | -444,824 |
+| 50,000,000 | -11,566 | -31,607 | -96,195 | -317,441 | -2,224,119 |
+
+Attack 1 in detail, k = 1 (spot), default Lt and b: oracle factor chosen, cost of moving the oracle, what the vault spent, and the loss of true NAV per remaining share.
+
+| Oracle | Lo (USD) | r | Profit (USD) | m | Oracle cost (USD) | Vault spent (USD) | Loss per remaining share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| (1) thin DEX spot | 50,000 | 0.0 | 4,663 | 11.36 | 212 | 10,000 | 0.90 % |
+| (1) thin DEX spot | 50,000 | 0.5 | 418 | 1.25 | 638 | 10,000 | 0.17 % |
+| (1) thin DEX spot | 50,000 | 1.0 | 107 | 1.14 | 426 | 10,000 | 0.09 % |
+| (1) DEX spot | 1,000,000 | 0.0 | 1,400 | 3.10 | 2,596 | 10,000 | 0.65 % |
+| (1) DEX spot | 1,000,000 | 0.5 | does not pay (best -144) | - | - | 0 | 0.00 % |
+| (1) DEX spot | 1,000,000 | 1.0 | does not pay (best -231) | - | - | 0 | 0.00 % |
+| (3) median, deep | 50,000,000 | 0.0 | does not pay (best -2,813) | - | - | 0 | 0.00 % |
+| (3) median, deep | 50,000,000 | 0.5 | does not pay (best -7,210) | - | - | 0 | 0.00 % |
+| (3) median, deep | 50,000,000 | 1.0 | does not pay (best -11,566) | - | - | 0 | 0.00 % |
+
+Attack 1, smallest oracle depth Lo on the grid (50,000, 100,000, 250,000, 500,000, 1,000,000, 2,500,000, 5,000,000, 10,000,000, 50,000,000) from which the attack no longer pays, spot oracle (k = 1). '> 50,000,000' = pays on the whole grid.
+
+| Lt (USD) | b (USD) | r = 0.0 | r = 0.5 | r = 1.0 |
+|---:|---:|---:|---:|---:|
+| 50,000 | 1,000 | 250,000 | 50,000 | 50,000 |
+| 50,000 | 10,000 | 2,500,000 | 50,000 | 50,000 |
+| 50,000 | 50,000 | 10,000,000 | 50,000 | 50,000 |
+| 250,000 | 1,000 | 100,000 | 50,000 | 50,000 |
+| 250,000 | 10,000 | 2,500,000 | 100,000 | 50,000 |
+| 250,000 | 50,000 | 50,000,000 | 250,000 | 100,000 |
+| 1,000,000 | 1,000 | 50,000 | 50,000 | 50,000 |
+| 1,000,000 | 10,000 | 2,500,000 | 250,000 | 100,000 |
+| 1,000,000 | 50,000 | 50,000,000 | 500,000 | 250,000 |
+| 5,000,000 | 1,000 | 50,000 | 50,000 | 50,000 |
+| 5,000,000 | 10,000 | 50,000 | 50,000 | 50,000 |
+| 5,000,000 | 50,000 | 10,000,000 | 1,000,000 | 500,000 |
+
+Attack 2 (front-running), share 10 % below NAV: attacker's profit per day, shares the vault burns with and without the attacker, and NAV per remaining share after the day.
+
+| Lt (USD) | b (USD) | Attacker profit/day (USD) | Shares burned (no attacker) | NAV/share after (no attacker) |
+|---:|---:|---:|---:|---:|
+| 50,000 | 1,000 | 39 | 1,037 (1,086) | 1.000037 (1.000086) |
+| 50,000 | 10,000 | 40 | 1,235 (2,313) | 1.000049 (1.000135) |
+| 50,000 | 50,000 | 40 | 1,235 (2,313) | 1.000049 (1.000135) |
+| 250,000 | 1,000 | 17 | 1,021 (1,103) | 1.000021 (1.000103) |
+| 250,000 | 10,000 | 200 | 6,173 (10,653) | 1.000245 (1.000660) |
+| 250,000 | 50,000 | 200 | 6,173 (11,563) | 1.000245 (1.000679) |
+| 1,000,000 | 1,000 | 0 | 1,107 (1,107) | 1.000107 (1.000107) |
+| 1,000,000 | 10,000 | 443 | 10,272 (10,968) | 1.000275 (1.000979) |
+| 1,000,000 | 50,000 | 801 | 24,692 (46,250) | 1.000997 (1.002817) |
+| 5,000,000 | 1,000 | 0 | 1,108 (1,108) | 1.000108 (1.000108) |
+| 5,000,000 | 10,000 | 0 | 11,056 (11,056) | 1.001068 (1.001068) |
+| 5,000,000 | 50,000 | 2,213 | 51,360 (54,842) | 1.001433 (1.005123) |
+
+## Scenario: three bear years (block bootstrap)
+
+Assumptions next to the numbers:
+
+- Daily log returns of the real series. A path draws blocks of 30 consecutive days uniformly with replacement until 1095 days are filled (day 0 + 1095 days). 1000 paths per source, seed 20261212. Start price 10 USD (results do not depend on the level; pool depth is in USD).
+- Source (i), down phases: day t belongs to it if close[t] / close[t - 180] - 1 < 0. A block is eligible only if all its days belong to the source, so blocks keep the order of real days. The definition is a choice: it includes rebounds inside a falling half-year and needs 180 days of history, so the listing crash in the first 180 days is not in it.
+- Source (ii), control: every day from day 366 on (the first year with the listing crash dropped), any direction.
+- All designs run on the same paths with their defaults; pool L = 1,000,000, p = 0.5. A, B and D start at the same price, so the listing entry plays no role here.
+- B: reserve runway is censored at the path length when the reserve never runs short; such values show as '>= 1096'. B also runs with p = 0, because with p > 0 issuance-funded purchases mark the vault up (see the B section). Runaway paths (guard hit) are counted and left out of the quantiles.
+
+| Source | Days in source | Eligible block starts | Path end / start price, median (10 % .. 90 %) |
+|---|---:|---:|---:|
+| down phases (trailing 180-day return < 0) | 1429 | 1087 | 0.072 (0.012 .. 0.439) |
+| control: all days from day 366 (2022-05-12) | 1675 | 1646 | 0.432 (0.062 .. 3.058) |
+
+Design B on the bootstrap paths: median (10 % .. 90 %) over paths.
+
+| Source | p | mNAV path | Empty reserve | Reserve runway (days) | Forced ICP sold (% of day-0 ICP) | Payout missed (USD) | Coverage at end | Paths with coverage < 1 at end | Runaway paths |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|
+| down phases (trailing 180-day return < 0) | 0.5 | none | a: suspend | 730 (730 .. 730) | 0.0 % (0.0 % .. 0.0 %) | 50,137 (50,137 .. 50,137) | 0.201 (0.033 .. 1.227) | 87 % | 0 |
+| down phases (trailing 180-day return < 0) | 0.5 | none | b: sell ICP | 730 (730 .. 730) | 35.2 % (7.2 % .. 100.0 %) | 0 (0 .. 16,624) | 0.120 (0.000 .. 1.083) | 89 % | 0 |
+| down phases (trailing 180-day return < 0) | 0.5 | 2.0 fading over 2y | a: suspend | >= 1096 (>= 1096 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 0 (0 .. 0) | 1.317 (0.244 .. 8.109) | 40 % | 98 |
+| down phases (trailing 180-day return < 0) | 0.5 | 2.0 fading over 2y | b: sell ICP | >= 1096 (>= 1096 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 0 (0 .. 0) | 1.317 (0.240 .. 8.109) | 40 % | 98 |
+| down phases (trailing 180-day return < 0) | 0.0 | none | a: suspend | 730 (730 .. 730) | 0.0 % (0.0 % .. 0.0 %) | 50,137 (50,137 .. 50,137) | 0.084 (0.014 .. 0.512) | 98 % | 0 |
+| down phases (trailing 180-day return < 0) | 0.0 | none | b: sell ICP | 730 (730 .. 730) | 81.6 % (16.7 % .. 100.0 %) | 0 (0 .. 32,264) | 0.013 (0.000 .. 0.417) | 98 % | 0 |
+| down phases (trailing 180-day return < 0) | 0.0 | 2.0 fading over 2y | a: suspend | 923 (777 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 23,692 (0 .. 43,683) | 0.109 (0.015 .. 0.836) | 93 % | 0 |
+| down phases (trailing 180-day return < 0) | 0.0 | 2.0 fading over 2y | b: sell ICP | 923 (777 .. >= 1096) | 34.8 % (0.0 % .. 102.2 %) | 0 (0 .. 21,642) | 0.075 (0.000 .. 0.836) | 93 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.5 | none | a: suspend | 730 (730 .. 730) | 0.0 % (0.0 % .. 0.0 %) | 50,137 (50,137 .. 50,137) | 1.207 (0.173 .. 8.544) | 46 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.5 | none | b: sell ICP | 730 (730 .. 730) | 8.0 % (1.3 % .. 43.5 %) | 0 (0 .. 0) | 1.055 (0.093 .. 7.991) | 48 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.5 | 2.0 fading over 2y | a: suspend | >= 1096 (>= 1096 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 0 (0 .. 0) | 4.318 (0.650 .. 34.447) | 17 % | 372 |
+| control: all days from day 366 (2022-05-12) | 0.5 | 2.0 fading over 2y | b: sell ICP | >= 1096 (>= 1096 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 0 (0 .. 0) | 4.318 (0.650 .. 34.447) | 17 % | 372 |
+| control: all days from day 366 (2022-05-12) | 0.0 | none | a: suspend | 730 (730 .. 730) | 0.0 % (0.0 % .. 0.0 %) | 50,137 (50,137 .. 50,137) | 0.503 (0.072 .. 3.563) | 69 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.0 | none | b: sell ICP | 730 (730 .. 730) | 18.6 % (3.1 % .. 100.0 %) | 0 (0 .. 989) | 0.396 (0.000 .. 3.438) | 71 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.0 | 2.0 fading over 2y | a: suspend | >= 1096 (801 .. >= 1096) | 0.0 % (0.0 % .. 0.0 %) | 0 (0 .. 40,355) | 0.784 (0.098 .. 6.524) | 56 % | 0 |
+| control: all days from day 366 (2022-05-12) | 0.0 | 2.0 fading over 2y | b: sell ICP | >= 1096 (801 .. >= 1096) | 0.0 % (0.0 % .. 59.2 %) | 0 (0 .. 0) | 0.760 (0.041 .. 6.524) | 56 % | 0 |
+
+Designs A and D on the same paths, core numbers: median (10 % .. 90 %) over paths. D: 90 pressure days from day 0 at a 20 % discount, v = 2.0 %, redeemer keeps the ICP. Control: plain holding.
+
+| Source | A: paths in default | A: forced ICP (% of collateral) | A: equity at end (USD) | D: max discount | D: NAV/share at end | D: shares left | Plain holding at end (USD) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| down phases (trailing 180-day return < 0) | 99 % | 100 % (100 % .. 100 %) | 0 (0 .. 0) | 0.5 % (0.5 % .. 0.5 %) | 0.0724 (0.0118 .. 0.4433) | 16.6 % (16.6 % .. 16.6 %) | 71,787 (11,734 .. 439,259) |
+| control: all days from day 366 (2022-05-12) | 87 % | 100 % (0 % .. 100 %) | 0 (0 .. 2,023,884) | 0.5 % (0.5 % .. 0.5 %) | 0.4361 (0.0624 .. 3.0863) | 16.6 % (16.6 % .. 16.6 %) | 432,111 (61,853 .. 3,058,074) |
+
+## Comparison A / B / C / D
+
+Real path from the listing, L = 1,000,000, p = 0.5, defaults of each design; C at its defaults (one day). Short-selling pressure: exogenous 20 % discount.
+
+| Design | Forced ICP sales by the vault | Discount to NAV under 20 % pressure | Oracle needed | Attack surface in this model |
+|---|---|---|---|---|
+| A leveraged | 5,494 ICP = 100 % of the collateral, default 2021-05-16 | not bounded by the design (exogenous) | yes: the liquidation trigger | price oracle and thin pool: own liquidation sales trigger further liquidations on the same day |
+| B senior + reserve | mode (a): 0, but 171,105 USD of payouts missed; mode (b): 1,614 ICP = 101 % of the day-0 ICP | not bounded by the design (mNAV is an assumed path) | for the issuance check (price > NAV?) and for coverage | a low oracle would make the vault issue shares below true NAV (not simulated); results depend on the assumed premium |
+| C buyback | 0 (buys with the stablecoin budget only) | 20 % before, 18.4 % after one buyback day (Lt = 1,000,000, b = 10,000); bounded only while the budget lasts and outweighs the selling | yes: NAV for the trigger | oracle push + sandwich pays at oracle depth <= 50,000 (r = 1) and <= 1,000,000 (r = 0); front-running takes 443 USD/day at 10 % discount |
+| D redeemable in kind | 0 | <= fee (0.5 %) | no: redemption pays out the vault's own holdings | none found here; price: the vault shrinks with every redemption wave (16.6 % of the shares left after 90 days at v = 2.0 %) |
+
+## What the numbers mean (B, C, bootstrap)
+
+- B: the reserve itself is plain arithmetic. Without issuance it lasts exactly reserve / daily payout (730 days), whatever ICP does. Everything else depends on issuance, and issuance is only possible while junior NAV is positive, i.e. while coverage is above 1. On the real path from the listing coverage falls below 1 within four weeks; issuance stops, and the premium paths add only 46-61 days of runway.
+- B: with any premium and positive junior NAV the default issuance rate refills the reserve far faster than the payout drains it, so the runway is then open-ended. The weak point is not the reserve but the assumption that a premium exists in a falling market.
+- B: own purchases through the pool are marked into NAV via the persistent impact p. With p > 0 the vault looks richer the more it buys; with a thin pool and p = 1 this loops without bound (rows marked runaway). Read B results at p = 0 as the version without that effect.
+- B mode (a) never sells ICP but misses payouts; mode (b) keeps paying while there is ICP and then misses the rest. On the real path both end with coverage near 0: the senior notes are not covered by the design, only by the ICP price.
+- C: with an honest oracle a buyback below NAV raises NAV per remaining share (control table). The gain is small: the vault can only buy up to its limit price, and a thin share pool reaches it fast.
+- C attack 1: the attack needs both a movable oracle and a buy the attacker can sandwich. Without arbitrage between his steps (r = 0) a TWAP window does not help at all, because holding the price costs nothing extra; TWAP only helps when arbitrage pulls the pool back between hours. Against a 50,000,000 USD oracle the attack does not pay at the default budget, but with b = 50,000 and r = 0 it still pays up to 5,000,000-10,000,000 USD of oracle depth, depending on Lt.
+- C attack 2 needs no oracle: every day with a discount, a front-runner takes part of the gain the buyback would give the remaining holders. The vault burns fewer shares for the same money.
+- Bootstrap: on down-phase paths the median ICP price ends at about 7 % of its start after three years. A defaults on nearly every such path; D keeps its discount at the fee; B without premium ends with coverage below 1 on most paths and has to either sell ICP or miss payouts once the 730-day reserve is gone.
+- Bootstrap B with premium: the coverage quantiles at p = 0.5 include the mark-up loop above; the p = 0 rows are the cleaner reading.

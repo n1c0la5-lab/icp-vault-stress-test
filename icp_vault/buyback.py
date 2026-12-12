@@ -40,14 +40,14 @@ local refinement; the reported profit is therefore a lower bound on what an
 optimal attacker gets.
 """
 
-import copy
+import functools
 import math
 from dataclasses import dataclass
 
 from .market import CPMMPool
 
 
-@dataclass
+@dataclass(frozen=True)
 class BuybackParams:
     # Vault on the attack day, in USD at the true ICP price.
     icp_usd: float = 900_000.0
@@ -187,10 +187,7 @@ def oracle_attack(bp, op, grid=160, m_max=20.0, share_discount=0.0):
     none = buyback_day(bp, s0, bp.true_nav * (1.0 - bp.threshold), 0.0)
     best = _result(bp, 0.0, 1.0, 0.0, none)
     best_net = -math.inf
-    for i in range(1, grid):
-        m = m_max ** (i / (grid - 1))
-        limit = oracle_nav(bp, m) * (1.0 - bp.threshold)
-        sw = best_sandwich(bp, s0, limit)
+    for m, sw in _sandwich_curve(bp, s0, grid, m_max):
         cost = oracle_push_cost(op, m)
         p = sw.attacker_profit - cost
         best_net = max(best_net, p)
@@ -198,6 +195,17 @@ def oracle_attack(bp, op, grid=160, m_max=20.0, share_discount=0.0):
             best = _result(bp, p, m, cost, sw)
     best.best_net = best_net
     return best
+
+
+@functools.lru_cache(maxsize=None)
+def _sandwich_curve(bp, s0, grid, m_max):
+    """Best sandwich for each oracle multiplier on the grid; independent of the oracle itself."""
+    out = []
+    for i in range(1, grid):
+        m = m_max ** (i / (grid - 1))
+        limit = oracle_nav(bp, m) * (1.0 - bp.threshold)
+        out.append((m, best_sandwich(bp, s0, limit)))
+    return tuple(out)
 
 
 def frontrun_attack(bp, share_discount=0.10):
