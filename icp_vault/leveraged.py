@@ -82,9 +82,10 @@ def simulate_leveraged(prices, params=None, market_params=None):
                     # default: everything seized and sold
                     cover = value / (1.0 + lp.penalty)
                     res.bad_debt_usd = max(0.0, debt - cover)
-                    market.pool.sell_icp(collateral)
-                    sold += collateral
-                    rounds += 1
+                    if collateral > 0:  # a round is a sale; nothing left means no extra round
+                        market.pool.sell_icp(collateral)
+                        sold += collateral
+                        rounds += 1
                     collateral, debt = 0.0, 0.0
                     res.defaulted, res.default_day = True, t
                     break
