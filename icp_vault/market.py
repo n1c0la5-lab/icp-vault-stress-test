@@ -52,6 +52,48 @@ class CPMMPool:
         self.usd = new_usd
         return out
 
+    # The methods below are also used for a pool of the vault's own share token
+    # (design C). The asset side is then the share, still stored in `icp`.
+
+    def buy_icp(self, usd_in):
+        """Pay `usd_in` USD into the pool. Returns the asset quantity received."""
+        if usd_in <= 0:
+            return 0.0
+        k = self.usd * self.icp
+        new_usd_eff = self.usd + usd_in * (1.0 - self.fee)
+        new_icp = k / new_usd_eff
+        out = self.icp - new_icp
+        self.usd += usd_in         # the fee stays in the pool
+        self.icp = new_icp
+        return out
+
+    def usd_to_reach_price(self, target):
+        """USD that buy_icp needs to lift the pool price to `target` (0 if already there)."""
+        if target <= self.price:
+            return 0.0
+        # Price after paying u: (Y + u) * (Y + u (1 - f)) / k. Solve for u.
+        k = self.usd * self.icp
+        y, f = self.usd, self.fee
+        a = 1.0 - f
+        b = y * (2.0 - f)
+        c = y * y - target * k
+        return (-b + math.sqrt(b * b - 4.0 * a * c)) / (2.0 * a)
+
+    def icp_for_usd(self, usd_out):
+        """Asset quantity that sell_icp needs to return `usd_out` USD. None if the pool cannot pay it."""
+        if usd_out <= 0:
+            return 0.0
+        if usd_out >= self.usd:
+            return None
+        k = self.usd * self.icp
+        return (k / (self.usd - usd_out) - self.icp) / (1.0 - self.fee)
+
+    def move_to(self, price):
+        """Arbitrage trade along the current invariant to `price` (arbitrageur's fee ignored)."""
+        k = self.usd * self.icp
+        self.usd = math.sqrt(k * price)
+        self.icp = math.sqrt(k / price)
+
 
 class Market:
     """Exogenous price path plus accumulated persistent own impact."""
