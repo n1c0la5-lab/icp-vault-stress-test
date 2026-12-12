@@ -1,0 +1,6 @@
+# Raw market data is fetched locally and never committed (only its checksum).
+data/*.csv
+# Local environments and caches
+.venv/
+__pycache__/
+*.pyc
