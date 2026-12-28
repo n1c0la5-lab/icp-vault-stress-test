@@ -8,8 +8,10 @@ promise, no investment advice.
 
 **Why now:** DFINITY's founder has said that ICP holders might gain shares in
 "something additional", with options in an end-of-year report and any change
-subject to an NNS vote. Whatever that asset is, it has to stay tied to the
-token under selling pressure. This repo compares four ways to do that.
+subject to an NNS vote. 
+If that asset is meant to track the token, it has to stay tied to it under selling pressure.
+This repo compares four ways to do that. If it is instead a stake in a separate
+business, no peg is needed and this study does not apply.
 
 ## Key findings
 
